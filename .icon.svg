@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- 背景圆 -->
+  <circle cx="16" cy="16" r="15" fill="#1a1a2e"/>
+  <circle cx="16" cy="16" r="14" fill="none" stroke="#667eea" stroke-width="1.5"/>
+
+  <!-- 左 4x4 矩阵（原图） -->
+  <rect x="4" y="5" width="4" height="4" rx="0.5" fill="#667eea"/>
+  <rect x="9" y="5" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="14" y="5" width="4" height="4" rx="0.5" fill="#667eea"/>
+  <rect x="19" y="5" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="4" y="10" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="9" y="10" width="4" height="4" rx="0.5" fill="#667eea"/>
+  <rect x="14" y="10" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="19" y="10" width="4" height="4" rx="0.5" fill="#667eea"/>
+  <rect x="4" y="15" width="4" height="4" rx="0.5" fill="#667eea"/>
+  <rect x="9" y="15" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="14" y="15" width="4" height="4" rx="0.5" fill="#667eea"/>
+  <rect x="19" y="15" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="4" y="20" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="9" y="20" width="4" height="4" rx="0.5" fill="#667eea"/>
+  <rect x="14" y="20" width="4" height="4" rx="0.5" fill="#764ba2"/>
+  <rect x="19" y="20" width="4" height="4" rx="0.5" fill="#667eea"/>
+
+  <!-- 压缩箭头 -->
+  <polygon points="23,9 28,16 23,23" fill="#4facfe"/>
+  <polygon points="23,11 26,16 23,21" fill="#00f2fe"/>
+
+  <!-- 压缩后 2x2 -->
+  <rect x="20" y="22" width="5" height="5" rx="1" fill="#43e97b"/>
+  <rect x="26" y="22" width="5" height="5" rx="1" fill="#38f9d7"/>
+</svg>

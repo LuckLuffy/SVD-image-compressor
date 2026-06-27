@@ -1,0 +1,26 @@
+# Claude
+.claude/
+
+# Learning docs (not for release)
+docs/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.db
+backend/uploads/*.jpg
+backend/uploads/*.png
+
+# Node
+node_modules/
+dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
