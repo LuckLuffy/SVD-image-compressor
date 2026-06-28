@@ -2,107 +2,47 @@
 SQLAlchemy ORM 数据模型
 =======================
 
-定义数据库表结构和 Python 对象之间的映射关系。
-
-本项目只有一张核心表：compression_records
-记录每次图片压缩的完整信息，包括：
-  - 原始文件元信息（名称、大小、尺寸）
-  - 压缩参数（算法、k 值）
-  - 质量指标（PSNR、MSE、压缩率、计算耗时）
-  - 文件存储路径
-
-ORM (Object-Relational Mapping) 的作用：
-  操作 Python 对象 = 操作数据库行
-  record.psnr = 38.2   →  UPDATE compression_records SET psnr = 38.2
-  db.add(record)        →  INSERT INTO compression_records ...
-  db.delete(record)     →  DELETE FROM compression_records ...
+图像检索系统数据库表结构：
+  compression_records — 旧压缩历史（保留）
+  image_records       — 图片库（新）
+  search_history      — 搜索历史（新）
 """
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Float, DateTime
+from sqlalchemy import Column, Integer, String, Float, DateTime, Text, LargeBinary
 from sqlalchemy.orm import DeclarativeBase
 
 
 class Base(DeclarativeBase):
-    """
-    SQLAlchemy 2.0 声明式基类
-
-    所有 ORM 模型都继承这个类。
-    DeclarativeBase 会自动扫描子类的 Column 定义并生成表结构。
-    """
+    """SQLAlchemy 2.0 声明式基类"""
     pass
 
 
 class CompressionRecord(Base):
     """
-    压缩记录表 — 存储每次压缩的完整信息
+    压缩记录表（旧系统保留）
 
-    表名: compression_records
-
-    设计原则：
-      - 每条记录对应一次用户压缩操作
-      - 同时保存原图和压缩图的文件路径，但不把图片本身存入数据库
-        （图片存在磁盘上，数据库只存路径 — BLOB 存储会严重拖慢查询）
-      - 保存所有量化指标，方便后续分析和对比
+    表名保持不变，兼容已有的压缩历史数据。
     """
     __tablename__ = "compression_records"
 
-    # ---- 主键 ----
-    # autoincrement=True: SQLite 自动生成自增 ID（从 1 开始）
     id = Column(Integer, primary_key=True, autoincrement=True)
-
-    # ---- 文件元信息 ----
-    # 用户上传时的原始文件名（如 "photo.png"）
     original_name = Column(String(255), nullable=False)
-    # 原始上传文件的字节数
     original_size = Column(Integer, nullable=False)
-    # 压缩后 JPEG 文件的字节数
     compressed_size = Column(Integer, nullable=False)
-
-    # ---- 图片属性 ----
     image_width = Column(Integer, nullable=False)
     image_height = Column(Integer, nullable=False)
-    # 颜色通道数: 1=灰度, 3=RGB
     channels = Column(Integer, default=3)
-
-    # ---- 压缩参数 ----
-    # 使用的算法: "svd" 或 "qr"
     algorithm = Column(String(10), nullable=False, default="svd")
-    # 截断参数 k — 这是 SVD/QR 压缩最关键的参数
-    # k 越小 → 丢弃信息越多 → 压缩越强、质量越低
     k_value = Column(Integer, nullable=False)
-
-    # ---- 质量指标 ----
-    # 理论压缩率 k*(m+n+1)/(m*n)，值越小压缩越强
     compression_ratio = Column(Float, nullable=False)
-    # 均方误差（越小越好，0 = 无损）
     mse = Column(Float, nullable=False)
-    # 峰值信噪比 dB（越大越好，>40dB 为优秀）
-    # 注意：MSE=0 时 PSNR 为 +∞，数据库中存为特殊的浮点值
     psnr = Column(Float, nullable=False)
-    # 压缩算法耗时（毫秒）
     compute_time_ms = Column(Float, nullable=False)
-
-    # ---- 文件存储 ----
-    # 原图和压缩图在磁盘上的绝对路径
-    # 使用 UUID 前缀确保文件名唯一，避免覆盖
     original_path = Column(String(500), nullable=False)
     compressed_path = Column(String(500), nullable=False)
-
-    # ---- 时间戳 ----
-    # 记录创建时间，自动设为当前 UTC 时间
-    # 注意：datetime.utcnow 在 Python 3.12+ 已弃用，但 SQLAlchemy 默认值仍然有效
     created_at = Column(DateTime, default=datetime.utcnow)
 
     def to_dict(self):
-        """
-        将 ORM 对象转为普通字典
-
-        用途：在 API 响应中返回 JSON 数据。
-        为什么不直接返回 ORM 对象？
-          - ORM 对象包含数据库连接等内部状态，不适合序列化
-          - Pydantic 需要的是纯数据字典
-          - 手动控制输出的字段，避免泄露内部路径等敏感信息
-        """
         return {
             "id": self.id,
             "original_name": self.original_name,
@@ -117,6 +57,124 @@ class CompressionRecord(Base):
             "mse": self.mse,
             "psnr": self.psnr,
             "compute_time_ms": self.compute_time_ms,
-            # ISO 8601 格式字符串，方便前端解析
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ImageRecord(Base):
+    """
+    图片库记录表
+
+    存储每张入库图片的完整信息：文件路径、标签（自动+人工）、
+    CLIP 嵌入向量、YOLO 检测结果、OpenCV 分析结果、可选压缩信息。
+
+    设计思路：
+      - 标签存 JSON 列避免额外关联表（百到千张图的规模 JOIN 不划算）
+      - 嵌入向量存 BLOB（512×4=2048 字节），检索时读回重建 FAISS 索引
+      - 压缩字段全部可选，不压缩时全部为 null
+    """
+    __tablename__ = "image_records"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    # ---- 来源信息 ----
+    original_name = Column(String(255), nullable=True)
+    source = Column(String(20), nullable=False, default="upload")  # "upload" | "web"
+    source_url = Column(String(1000), nullable=True)
+
+    # ---- 图片属性 ----
+    image_width = Column(Integer, nullable=False)
+    image_height = Column(Integer, nullable=False)
+    channels = Column(Integer, default=3)
+
+    # ---- 文件存储 ----
+    file_path = Column(String(500), nullable=False)
+    file_size = Column(Integer, nullable=False)
+    thumbnail_path = Column(String(500), nullable=True)
+
+    # ---- 感知哈希（重复检测） ----
+    phash = Column(String(16), nullable=True)    # pHash 16 字符 hex
+    dhash = Column(String(16), nullable=True)    # dHash 16 字符 hex
+
+    # ---- 标签（JSON 列） ----
+    tags_json = Column(Text, default="[]")           # ["cat","indoor","animal"]
+    tag_sources_json = Column(Text, default="{}")    # {"cat":"auto","indoor":"user"}
+
+    # ---- 检测与分析 ----
+    detected_objects_json = Column(Text, nullable=True)
+    # [{"label":"cat","confidence":0.95,"bbox":[x1,y1,x2,y2]}, ...]
+
+    # ---- 图片描述 ----
+    description = Column(String(100), nullable=True)  # 自动生成的自然语言描述（≤20字）
+
+    # ---- CLIP 嵌入向量 ----
+    embedding_blob = Column(LargeBinary, nullable=True)  # 512×float32 = 2048 字节
+
+    # ---- 压缩信息（可选） ----
+    algorithm = Column(String(10), nullable=True)
+    k_value = Column(Integer, nullable=True)
+    compression_ratio = Column(Float, nullable=True)
+    compressed_size = Column(Integer, nullable=True)
+    compressed_path = Column(String(500), nullable=True)
+    psnr = Column(Float, nullable=True)
+    mse = Column(Float, nullable=True)
+    compute_time_ms = Column(Float, nullable=True)
+
+    # ---- 时间戳 ----
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "original_name": self.original_name,
+            "source": self.source,
+            "source_url": self.source_url,
+            "image_width": self.image_width,
+            "image_height": self.image_height,
+            "channels": self.channels,
+            "file_path": self.file_path,
+            "file_size": self.file_size,
+            "thumbnail_path": self.thumbnail_path,
+            "phash": self.phash,
+            "dhash": self.dhash,
+            "tags": self.tags_json,
+            "tag_sources": self.tag_sources_json,
+            "detected_objects": self.detected_objects_json,
+            "description": self.description,
+            "has_embedding": self.embedding_blob is not None,
+            "algorithm": self.algorithm,
+            "k_value": self.k_value,
+            "compression_ratio": self.compression_ratio,
+            "compressed_size": self.compressed_size,
+            "compressed_path": self.compressed_path,
+            "psnr": self.psnr,
+            "mse": self.mse,
+            "compute_time_ms": self.compute_time_ms,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class SearchHistory(Base):
+    """
+    搜索历史记录表
+
+    记录每次检索的查询文本、结果和策略，方便回溯分析。
+    """
+    __tablename__ = "search_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    query_text = Column(String(500), nullable=False)
+    result_ids_json = Column(Text, default="[]")
+    result_count = Column(Integer, default=0)
+    search_type = Column(String(50), default="combined")  # "semantic"|"tag_match"|"combined"
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "query_text": self.query_text,
+            "result_ids": self.result_ids_json,
+            "result_count": self.result_count,
+            "search_type": self.search_type,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }

@@ -2,46 +2,73 @@
 应用配置模块
 ============
 
-集中管理所有配置常量，遵循"配置与代码分离"原则。
+集中管理所有配置常量。旧压缩系统的配置保持不变，新增检索系统的配置。
 
-为什么这样做？
-  - 修改配置时不需要翻遍所有代码
-  - 不同环境（开发/生产）可以使用不同的配置值
-  - 敏感信息（如生产数据库密码）可从环境变量读取，不写死在代码中
-
-注意：本简化版本使用硬编码值，生产环境建议用 pydantic-settings
-从 .env 文件或环境变量加载配置。
+设计原则：
+  - 所有"魔法数字"统一放在这里，修改配置不需要翻业务代码
+  - 路径基于 BASE_DIR 计算，支持任意位置部署
+  - 阈值类配置有注释说明取值范围和调优方向
 """
 import os
 
 # ---- 路径配置 ----
-# __file__ 是当前文件的绝对路径
-# os.path.dirname 取其所在目录，即 backend/
+# BASE_DIR = backend/ 目录，所有相对路径以此为基准
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-# 上传图片的存储目录
-# 使用 os.path.join 而非字符串拼接，确保跨平台兼容（Windows \ vs Linux /）
-UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
+UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")         # 原图和压缩图存储
+THUMBNAIL_DIR = os.path.join(BASE_DIR, "thumbnails")    # 缩略图存储（300px）
+MODEL_DIR = os.path.join(BASE_DIR, "models")            # ONNX 模型文件目录
 
 # ---- 数据库配置 ----
-# SQLite 数据库文件路径
-# 使用 aiosqlite 驱动实现异步数据库访问（配合 SQLAlchemy 的 async 模式）
-# 格式: dialect+driver:///path
-#   - sqlite:       数据库方言（SQLite）
-#   - aiosqlite:    异步驱动（注意不是标准的 sqlite3）
-#   - /// 后跟绝对路径
+# 使用 aiosqlite（异步 SQLite 驱动），避免阻塞 FastAPI 事件循环
+# 数据库文件位于 backend/app.db
 DATABASE_URL = f"sqlite+aiosqlite:///{os.path.join(BASE_DIR, 'app.db')}"
 
-# 确保上传目录存在 — 在模块导入时就创建
-# exist_ok=True 避免目录已存在时抛出异常
+# 确保目录存在（首次启动时自动创建）
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(THUMBNAIL_DIR, exist_ok=True)
+os.makedirs(MODEL_DIR, exist_ok=True)
 
-# ---- 业务限制 ----
-# 上传文件大小上限（MB）
-# 防止用户上传超大图片导致服务器内存溢出或响应超时
-MAX_IMAGE_SIZE_MB = 20
+# ---- 旧系统限制 ----
+MAX_IMAGE_SIZE_MB = 20    # 上传图片最大尺寸（MB）
+MAX_K_VALUE = 500         # SVD/QR 截断参数 k 的上限
 
-# 截断参数 k 的最大值
-# k 过大会导致计算时间过长且失去压缩意义
-# 对于大多数图片，k=300 已经接近无损
-MAX_K_VALUE = 500
+# ---- 缩略图配置 ----
+THUMBNAIL_MAX_SIZE = 300  # 缩略图最大边长（像素），等比缩放
+
+# ---- ONNX 模型路径 ----
+# CLIP ViT-B/32：用于图文多模态嵌入
+#   图像编码器: ~600MB，将 224×224 RGB → 512维向量
+#   文本编码器: ~350MB，将 BPE tokens → 512维向量
+#   分词器: tokenizer.json + vocab.json + merges.txt（BPE 词表）
+CLIP_MODEL_DIR = os.path.join(MODEL_DIR, "clip-vit-b32")
+CLIP_IMAGE_MODEL = os.path.join(CLIP_MODEL_DIR, "clip-image-vit-b32.onnx")
+CLIP_TEXT_MODEL = os.path.join(CLIP_MODEL_DIR, "clip-text-vit-b32.onnx")
+CLIP_TOKENIZER_DIR = os.path.join(CLIP_MODEL_DIR, "tokenizer")
+
+# YOLOv8 nano：目标检测模型
+#   ~12MB，输入 640×640，输出 80 类 COCO 物体的检测框
+YOLO_MODEL_PATH = os.path.join(MODEL_DIR, "yolov8n.onnx")
+COCO_LABELS_PATH = os.path.join(MODEL_DIR, "coco_labels.txt")
+
+# ---- FAISS 配置 ----
+FAISS_INDEX_PATH = os.path.join(BASE_DIR, "faiss_index.bin")  # 向量索引持久化文件
+
+# ---- 检索配置 ----
+SEARCH_DEFAULT_TOP_K = 20      # 默认返回结果数
+SEARCH_MAX_CANDIDATES = 50     # FAISS 搜索的最大候选数（> top_k，留过滤余量）
+
+# 组合搜索权重（三者之和 = 1.0）
+# 调优建议：
+#   - 提高 WEIGHT_SEMANTIC → 更重视"语义相似"（适合模糊查询）
+#   - 提高 WEIGHT_TAG      → 更重视"标签匹配"（适合精确筛选）
+SEARCH_WEIGHT_SEMANTIC = 0.6    # CLIP 语义相似度权重
+SEARCH_WEIGHT_TAG = 0.3         # 标签 Jaccard 匹配度权重
+SEARCH_WEIGHT_STRUCTURAL = 0.1  # 结构特征相似度权重（当前未使用，预留）
+
+# YOLO 检测配置
+DETECTION_CONFIDENCE_THRESHOLD = 0.5  # 低于此置信度的检测结果不当作标签
+# 调优：降低 → 更多检测框但更多误报；升高 → 更少但更精确
+
+# 嵌入向量维度（CLIP ViT-B/32 输出 512 维）
+# 修改此值需要同时换模型，不可随意改动
+EMBEDDING_DIM = 512

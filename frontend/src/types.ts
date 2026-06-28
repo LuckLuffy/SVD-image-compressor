@@ -1,61 +1,28 @@
 /**
- * TypeScript 类型定义
- * ===================
- *
- * 定义前端和后端之间传递的数据结构。
- * 这些类型与后端的 Pydantic schemas 保持一一对应，
- * 确保前后端数据契约一致。
- *
- * 使用 interface 而非 type：
- *   - interface 可以被扩展（extends），更符合面向对象风格
- *   - TypeScript 对 interface 的错误提示更友好
+ * TypeScript 类型定义 — 图像检索系统
  */
 
+// ============================================================================
+// 旧压缩系统（保留向后兼容）
+// ============================================================================
 
-/**
- * POST /api/compress 的响应类型
- *
- * 包含一次压缩操作的完整结果。
- * 前端使用这些数据展示指标卡片和图片对比。
- */
 export interface CompressResult {
-  /** 数据库中的记录 ID，用于后续请求图片和历史 */
   id: number;
-  /** 用户上传时的原始文件名 */
   original_name: string;
-  /** 原始上传文件的字节数 */
-  original_size: number;
-  /** 压缩后 JPEG 文件的字节数 */
-  compressed_size: number;
-  /** 图片宽度（像素） */
+  original_size: number;       // 原始上传文件的字节数
+  compressed_size: number;     // 压缩后 JPEG 的字节数
   image_width: number;
-  /** 图片高度（像素） */
   image_height: number;
-  /** 颜色通道数: 1 = 灰度, 3 = RGB */
-  channels: number;
-  /** 使用的压缩算法: "svd" 或 "qr" */
-  algorithm: string;
-  /** 截断参数 k */
-  k_value: number;
-  /** 理论压缩率，k*(m+n+1)/(m*n)，0~1 之间，越小压缩越强 */
-  compression_ratio: number;
-  /** 均方误差，越小越好（0 = 无损） */
-  mse: number;
-  /** 峰值信噪比 dB，越大越好（>40dB = 优秀） */
-  psnr: number;
-  /** 压缩算法耗时（毫秒） */
-  compute_time_ms: number;
-  /** ISO 8601 格式的创建时间字符串 */
+  channels: number;            // 1=灰度, 3=RGB
+  algorithm: string;           // "svd" | "qr"
+  k_value: number;             // 截断参数
+  compression_ratio: number;   // 理论压缩率（0~1）
+  mse: number;                 // 均方误差
+  psnr: number;                // 峰值信噪比（dB），inf 表示无损
+  compute_time_ms: number;     // 算法耗时（毫秒）
   created_at: string;
 }
 
-
-/**
- * 历史记录列表中的单条记录
- *
- * 相比 CompressResult 精简了部分字段（不包含图片尺寸、文件大小等），
- * 因为列表页只需要展示关键指标。
- */
 export interface HistoryItem {
   id: number;
   original_name: string;
@@ -67,20 +34,112 @@ export interface HistoryItem {
   created_at: string;
 }
 
-
-/**
- * GET /api/history 的响应类型
- *
- * 标准的分页响应格式。
- * 前端根据 total 和 size 计算总页数，实现翻页控件。
- */
 export interface HistoryResponse {
-  /** 当前页的数据列表 */
   items: HistoryItem[];
-  /** 总记录数 */
   total: number;
-  /** 当前页码 */
   page: number;
-  /** 每页记录数 */
+  size: number;
+}
+
+// ============================================================================
+// 图片库
+// ============================================================================
+
+export interface ImageRecord {
+  id: number;
+  original_name: string | null;
+  source: string;           // "upload" | "web"
+  source_url: string | null;
+  image_width: number;
+  image_height: number;
+  channels: number;
+  file_size: number;
+  tags: string;             // JSON array
+  tag_sources: string;      // JSON object
+  detected_objects: string | null;  // JSON
+  description: string | null;       // 自然语言描述
+  has_embedding: boolean;
+  // compression
+  algorithm: string | null;
+  k_value: number | null;
+  compression_ratio: number | null;
+  compressed_size: number | null;
+  psnr: number | null;
+  mse: number | null;
+  compute_time_ms: number | null;
+  created_at: string | null;
+}
+
+export interface ImageListItem {
+  id: number;
+  original_name: string | null;
+  source: string;
+  image_width: number;
+  image_height: number;
+  file_size: number;
+  tags: string;
+  tag_sources: string;
+  has_embedding: boolean;
+  created_at: string | null;
+}
+
+export interface ImageListResponse {
+  items: ImageListItem[];
+  total: number;
+  page: number;
+  size: number;
+}
+
+// ============================================================================
+// 网络搜图
+// ============================================================================
+
+export interface WebSearchResult {
+  source_url: string;
+  thumbnail_url: string;
+  title: string;
+}
+
+// ============================================================================
+// 检索
+// ============================================================================
+
+export interface SearchResultItem {
+  id: number;
+  original_name: string | null;
+  image_width: number;
+  image_height: number;
+  file_size: number;
+  tags: string;
+  tag_sources: string;
+  description: string | null;
+  relevance_score: number;
+  match_type: string;       // "semantic" | "tag" | "both"
+  created_at: string | null;
+}
+
+export interface SearchResponse {
+  results: SearchResultItem[];
+  query: string;
+  total: number;
+}
+
+// ============================================================================
+// 搜索历史
+// ============================================================================
+
+export interface SearchHistoryItem {
+  id: number;
+  query_text: string;
+  result_ids: string;       // JSON
+  result_count: number;
+  search_type: string;
+  created_at: string | null;
+}
+
+export interface SearchHistoryResponse {
+  items: SearchHistoryItem[];
+  total: number;
+  page: number;
   size: number;
 }

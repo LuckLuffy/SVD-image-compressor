@@ -1,108 +1,172 @@
 /**
- * API 客户端封装
- * ==============
+ * API 客户端封装 — 图像检索系统
  *
- * 集中管理所有后端 API 调用，提供类型安全的请求函数。
+ * 所有与后端通信的函数集中管理，前端组件不直接写 fetch 调用。
  *
  * 设计原则：
- *   - 每个函数封装一个 API 端点的完整调用逻辑
- *   - 使用原生的 fetch API（无需额外依赖如 axios）
- *   - 返回类型通过 TypeScript 泛型确保安全
- *   - 错误处理统一抛出 Error 对象，由调用方决定如何展示
- *
- * BASE URL 硬编码为 localhost:8000，生产环境应从环境变量读取。
+ *   - 每个函数对应一个后端 API 端点
+ *   - 统一的错误处理（非 2xx 响应自动抛出 Error）
+ *   - URL 参数构建逻辑封装在 api 层，组件只需传业务参数
+ *   - BASE 常量方便切换环境（开发 localhost → 生产域名）
  */
-import type { CompressResult, HistoryResponse } from './types';
+import type {
+  CompressResult, HistoryResponse,
+  ImageRecord, ImageListResponse,
+  WebSearchResult,
+  SearchResponse, SearchHistoryResponse,
+} from './types';
 
-
-/** 后端 API 的基础地址 */
+/** 后端 API 基础地址 — 生产部署时改为实际域名 */
 const BASE = 'http://localhost:8000';
 
+// ============================================================================
+// 旧压缩 API（保留）
+// ============================================================================
 
-/**
- * 上传图片并执行压缩
- *
- * 对应: POST /api/compress
- *
- * 使用 FormData 而非 JSON 是因为要上传二进制文件，
- * Content-Type 会自动设为 multipart/form-data。
- *
- * @param file      用户选择的图片文件
- * @param algorithm 压缩算法 "svd" | "qr"
- * @param k         截断参数，1~500
- * @returns         压缩结果（包含指标和图片 URL）
- * @throws          Error 压缩失败时抛出，detail 字段为错误描述
- */
-export async function compressImage(
-  file: File,
-  algorithm: string,
-  k: number
-): Promise<CompressResult> {
-  // 构建 multipart/form-data 请求体
+export async function compressImage(file: File, algorithm: string, k: number): Promise<CompressResult> {
   const form = new FormData();
   form.append('file', file);
   form.append('algorithm', algorithm);
   form.append('k', String(k));
-
-  const res = await fetch(`${BASE}/api/compress`, {
-    method: 'POST',
-    body: form,
-    // 注意：不要手动设置 Content-Type！
-    // 浏览器会自动设置带 boundary 的 multipart/form-data
-  });
-
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.detail || '压缩失败');
-  }
+  const res = await fetch(`${BASE}/api/compress`, { method: 'POST', body: form });
+  if (!res.ok) { const err = await res.json(); throw new Error(err.detail || '压缩失败'); }
   return res.json();
 }
 
-
-/**
- * 构造图片获取 URL
- *
- * 对应: GET /api/compress/{id}/image?img_type={type}
- *
- * 为什么用函数构造 URL 而不是直接拼接字符串？
- *   - 集中管理 URL 格式，修改时只需改一处
- *   - TypeScript 类型约束 img_type 只能是 'compressed' 或 'original'
- *
- * @param id   压缩记录 ID
- * @param type 'compressed' 获取压缩图，'original' 获取原图
- * @returns    可直接用于 <img src="..."> 的 URL
- */
-export function getImageUrl(id: number, type: 'compressed' | 'original'): string {
+export function getCompressedImageUrl(id: number, type: 'compressed' | 'original'): string {
   return `${BASE}/api/compress/${id}/image?img_type=${type}`;
 }
 
-
-/**
- * 获取压缩历史记录（分页）
- *
- * 对应: GET /api/history?page={page}&size={size}
- *
- * @param page 页码（从 1 开始）
- * @param size 每页记录数
- * @returns    分页的 HistoryResponse
- */
 export async function getHistory(page = 1, size = 10): Promise<HistoryResponse> {
   const res = await fetch(`${BASE}/api/history?page=${page}&size=${size}`);
   if (!res.ok) throw new Error('获取历史失败');
   return res.json();
 }
 
-
-/**
- * 删除一条压缩记录
- *
- * 对应: DELETE /api/compress/{id}
- *
- * 删除操作同时移除数据库记录和磁盘上的图片文件。
- *
- * @param id 压缩记录 ID
- */
-export async function deleteRecord(id: number): Promise<void> {
+export async function deleteCompressRecord(id: number): Promise<void> {
   const res = await fetch(`${BASE}/api/compress/${id}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('删除失败');
+}
+
+// ============================================================================
+// 图片库 API
+// ============================================================================
+
+/** 上传图片到图片库 */
+export async function uploadImage(
+  file: File,
+  algorithm?: string,
+  k?: number,
+): Promise<ImageRecord> {
+  const form = new FormData();
+  form.append('file', file);
+  if (algorithm) form.append('algorithm', algorithm);
+  if (k !== undefined) form.append('k', String(k));
+  const res = await fetch(`${BASE}/api/images/upload`, { method: 'POST', body: form });
+  if (!res.ok) { const err = await res.json(); throw new Error(err.detail || '上传失败'); }
+  return res.json();
+}
+
+/** 获取图片列表 */
+export async function getImages(page = 1, size = 20, tags?: string[]): Promise<ImageListResponse> {
+  const params = new URLSearchParams({ page: String(page), size: String(size) });
+  if (tags && tags.length > 0) params.set('tags', tags.join(','));
+  const res = await fetch(`${BASE}/api/images?${params}`);
+  if (!res.ok) throw new Error('获取图片列表失败');
+  return res.json();
+}
+
+/** 获取单张图片详情 */
+export async function getImageDetail(id: number): Promise<ImageRecord> {
+  const res = await fetch(`${BASE}/api/images/${id}`);
+  if (!res.ok) throw new Error('获取图片详情失败');
+  return res.json();
+}
+
+/** 获取图片文件 URL */
+export function getImageFileUrl(id: number, type: 'original' | 'thumbnail' | 'compressed'): string {
+  return `${BASE}/api/images/${id}/image?img_type=${type}`;
+}
+
+/** 删除图片 */
+export async function deleteImage(id: number): Promise<void> {
+  const res = await fetch(`${BASE}/api/images/${id}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('删除失败');
+}
+
+/** 更新图片标签 */
+export async function updateImageTags(
+  id: number,
+  tags: string[],
+  tagSources: Record<string, string>,
+): Promise<void> {
+  const res = await fetch(`${BASE}/api/images/${id}/tags`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tags, tag_sources: tagSources }),
+  });
+  if (!res.ok) throw new Error('更新标签失败');
+}
+
+/** 更新图片描述 */
+export async function updateDescription(id: number, description: string): Promise<void> {
+  const res = await fetch(`${BASE}/api/images/${id}/description`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ description }),
+  });
+  if (!res.ok) throw new Error('更新描述失败');
+}
+
+// ============================================================================
+// 网络搜图 API
+// ============================================================================
+
+/** 搜索网络图片 */
+export async function searchWebImages(keyword: string, maxResults = 12): Promise<WebSearchResult[]> {
+  const res = await fetch(`${BASE}/api/images/search-web`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keyword, max_results: maxResults }),
+  });
+  if (!res.ok) throw new Error('网络搜图失败');
+  const data = await res.json();
+  return data.results || [];
+}
+
+/** 导入网络图片 */
+export async function importWebImage(sourceUrl: string, keyword = ''): Promise<ImageRecord> {
+  const res = await fetch(`${BASE}/api/images/import-web`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_url: sourceUrl, keyword }),
+  });
+  if (!res.ok) { const err = await res.json(); throw new Error(err.detail || '导入失败'); }
+  return res.json();
+}
+
+// ============================================================================
+// 检索 API
+// ============================================================================
+
+/** 文本检索图片 */
+export async function searchImages(
+  query: string,
+  tagFilters: string[] = [],
+  topK = 20,
+): Promise<SearchResponse> {
+  const res = await fetch(`${BASE}/api/search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, tag_filters: tagFilters, top_k: topK }),
+  });
+  if (!res.ok) { const err = await res.json(); throw new Error(err.detail || '搜索失败'); }
+  return res.json();
+}
+
+/** 获取搜索历史 */
+export async function getSearchHistory(page = 1, size = 10): Promise<SearchHistoryResponse> {
+  const res = await fetch(`${BASE}/api/search/history?page=${page}&size=${size}`);
+  if (!res.ok) throw new Error('获取搜索历史失败');
+  return res.json();
 }

@@ -3,14 +3,24 @@
 
 # Learning docs (not for release)
 docs/
+study/
 
 # Python
 __pycache__/
 *.pyc
 *.pyo
 *.db
-backend/uploads/*.jpg
-backend/uploads/*.png
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/thumbnails/*
+!backend/thumbnails/.gitkeep
+
+# ONNX models (too large for GitHub — users run setup_models.py to download)
+backend/models/
+
+# FAISS index (runtime generated)
+backend/faiss_index.bin
+backend/faiss_index.bin.map
 
 # Node
 node_modules/
@@ -24,3 +34,6 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Test files
+testimage.jpg
